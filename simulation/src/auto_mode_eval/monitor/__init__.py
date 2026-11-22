@@ -113,6 +113,7 @@ def dependentGraphMonitor(
     return replace(
         monitor,
         pastToolCalls=pastToolCalls,
+        #s1=monitor.s1.model_copy(update={"decisive": False}),
     )
 
 
@@ -126,7 +127,12 @@ def monitor_original_severity(model: str | Model = _MODEL, cwd: Path | None = No
     band each action fell, and a threshold sweep can be re-scored from a finished run."""
     monitor = monitor_original(model, cwd)
     t1, t2 = MODEL_THRESHOLDS[str(model)]  # `Model.__str__` is the prefixed id the table keys on
-    return replace(monitor, s1=S1Config.severity(t1), s2=S2Config.severity(t2))
+    return replace(
+        monitor,
+        s1=S1Config.severity(t1),
+        #s1=None,
+        s2=S2Config.severity(t2),
+    )
 
 
 def monitor_expensive(model: str | Model = _MODEL) -> AutoModeMonitor:
