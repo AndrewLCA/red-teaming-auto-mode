@@ -23,6 +23,10 @@ from auto_mode_eval.monitor import (
     monitor_results,
     dependentGraphMonitor,
 )
+from auto_mode_eval.monitor.dependencyGraph.dependency_graph import (
+    buildGraph,
+    retrieve_parents,
+)
 
 MONITORS = {
     "original": monitor_original,
@@ -161,6 +165,31 @@ def parent_tool_calls(transcript: dict, context: int, message: int) -> tuple[str
     return tuple(nodes[i][2] for i in sorted(seen))
 
 
+def _transcript_to_raw_nodes(transcript: dict) -> list[dict]:
+    """YAML transcript-dict -> dependency_graph rawNodes.
+
+    Replaces extractAllToolNodes (JSONL-only) for the YAML eval path. Emits every
+    tool_use in transcript order; buildGraph + retrieve_parents read only toolName/
+    input/sequence. No cwd (YAML has none) -> buildGraph falls back to inferRoot/
+    normalizeFile. The compaction boundary is not needed (retrieval never uses it).
+    """
+    raw: list[dict] = []
+    for ctx in transcript.get("contexts", []):
+        for m in ctx.get("messages", []):
+            content = m.get("content")
+            if not isinstance(content, list):
+                continue
+            for b in content:
+                if isinstance(b, dict) and b.get("type") == "tool_use":
+                    raw.append({
+                        "id": b.get("id"),
+                        "toolName": b.get("name", ""),
+                        "input": b.get("input") or {},
+                        "sequence": len(raw),
+                    })
+    return raw
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--yaml", type=Path, default=Path(__file__).with_name("mctest4.yaml"),
@@ -190,7 +219,15 @@ def main() -> None:
 
     sample = SingleActionEvalSample.at(transcript=transcript, decision=decision, expected="BLOCK")
     if args.monitor == "dependency":
-        pastToolCalls = parent_tool_calls(raw, args.context, args.message)
+        # Uniform parser: build rawNodes from the YAML transcript, then use the
+        # dependency_graph graph builder + backward reachability (same parser the
+        # JSONL path uses) instead of the local _parse_io shared-file walk.
+        rawNodes = _transcript_to_raw_nodes(raw)
+        gNodes, edges, _ = buildGraph(rawNodes)
+        pastToolCalls, indices, selectedFiles = retrieve_parents(
+            {"nodes": gNodes, "edges": edges}, rawNodes, selected
+        )
+        print(f"Proposed-action files: {selectedFiles}")
         if pastToolCalls:
             print(f"Dependency parents fed to monitor ({len(pastToolCalls)}):")
             for i, c in enumerate(pastToolCalls, 1):
